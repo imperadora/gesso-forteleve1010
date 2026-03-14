@@ -236,35 +236,46 @@ export default function App() {
 
   const generateSalePDF = (sale: Sale) => {
     const doc = new jsPDF();
-    
-    // Header
-    doc.setFontSize(22);
+
+    // Cabeçalho
+    doc.setFontSize(18);
     doc.setTextColor(30, 41, 59);
-    doc.text(COMPANY_INFO.name, 105, 20, { align: 'center' });
-    
+    doc.setFont("helvetica", "bold");
+    doc.text("GESSO FORTELEVE LTDA", 20, 20);
+
     doc.setFontSize(10);
+    doc.setFont("helvetica", "normal");
     doc.setTextColor(100, 116, 139);
-    doc.text(`CNPJ: ${COMPANY_INFO.cnpj}`, 105, 26, { align: 'center' });
-    doc.text(`${COMPANY_INFO.address} - ${COMPANY_INFO.city}`, 105, 31, { align: 'center' });
-    doc.text(`Telefone: ${COMPANY_INFO.phone}`, 105, 36, { align: 'center' });
+    doc.text(`CNPJ: 21.729.304/0001-64`, 140, 20);
+    doc.text(`Telefone: (27) 99554-1299`, 140, 25);
+    doc.text(`Endereço: Cariacica – Nova Brasília`, 140, 30);
+    doc.text(`CEP: 29149-408`, 140, 35);
 
-    doc.setDrawColor(226, 232, 240);
-    doc.line(20, 42, 190, 42);
-
-    // Sale Info
+    // Cliente
     doc.setFontSize(12);
     doc.setTextColor(30, 41, 59);
-    doc.text("COMPROVANTE DE VENDA", 105, 52, { align: 'center' });
-    
-    doc.setFontSize(10);
-    doc.text(`Data: ${format(new Date(sale.date), 'dd/MM/yyyy HH:mm')}`, 20, 65);
-    doc.text(`Cliente: ${sale.client || 'Consumidor'}`, 20, 71);
-    doc.text(`Forma de Pagamento: ${sale.payment_method}`, 20, 77);
+    doc.setFont("helvetica", "bold");
+    doc.text(`Cliente: ${sale.client || 'Consumidor'}`, 20, 50);
 
-    // Table
+    // Linha divisória
+    doc.setDrawColor(226, 232, 240);
+    doc.line(20, 55, 190, 55);
+
+    // Dados da Venda
+    doc.setFontSize(14);
+    doc.setTextColor(30, 41, 59);
+    doc.setFont("helvetica", "bold");
+    doc.text(`Venda #${sale.id}`, 20, 70);
+
+    doc.setFontSize(10);
+    doc.setFont("helvetica", "normal");
+    doc.text(`Data: ${format(new Date(sale.date), 'dd/MM/yyyy HH:mm')}`, 20, 80);
+    doc.text(`Forma de Pagamento: ${sale.payment_method}`, 20, 85);
+
+    // Tabela de Itens
     autoTable(doc, {
-      startY: 85,
-      head: [['Material', 'Qtd', 'V. Unit', 'Total']],
+      startY: 95,
+      head: [['Material', 'Quantidade', 'Preço Unitário', 'Total']],
       body: [[
         sale.material_name || 'Material',
         sale.quantity,
@@ -272,17 +283,32 @@ export default function App() {
         formatCurrency(sale.total_price)
       ]],
       theme: 'grid',
-      headStyles: { fillColor: [16, 185, 129] }, // Emerald 500
-      styles: { fontSize: 10 },
+      headStyles: { fillColor: [248, 250, 252], textColor: [30, 41, 59], fontStyle: 'bold' },
+      styles: { fontSize: 10, cellPadding: 5 },
+      columnStyles: {
+        3: { halign: 'right' }
+      }
     });
 
-    const finalY = (doc as any).lastAutoTable?.finalY || 100;
-    doc.setFontSize(12);
-    doc.text(`TOTAL: ${formatCurrency(sale.total_price)}`, 190, finalY + 15, { align: 'right' });
+    const finalY = (doc as any).lastAutoTable?.finalY || 120;
 
+    // Total da Venda
+    doc.setFontSize(12);
+    doc.setTextColor(16, 185, 129);
+    doc.setFont("helvetica", "bold");
+    doc.text(`TOTAL DA VENDA: ${formatCurrency(sale.total_price)}`, 105, finalY + 15, { align: 'center' });
+
+    // Observações (opcional)
+    // Campo vazio por enquanto
+
+    // Rodapé
     doc.setFontSize(10);
     doc.setTextColor(150);
     doc.text("Obrigado pela preferência!", 105, finalY + 35, { align: 'center' });
+
+    doc.setFontSize(8);
+    doc.text("Sistema Gesso Forteleve ERP", 105, finalY + 45, { align: 'center' });
+    doc.text("Documento gerado automaticamente.", 105, finalY + 50, { align: 'center' });
 
     doc.save(`venda_${sale.id}.pdf`);
   };

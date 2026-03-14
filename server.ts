@@ -1,9 +1,13 @@
+
 import express from "express";
 import { createServer as createViteServer } from "vite";
-import Database from "better-sqlite3";
 import path from "path";
 import { fileURLToPath } from "url";
 import fs from "fs";
+import materialsRoutes from "./src/routes/materials.routes";
+import salesRoutes from "./src/routes/sales.routes";
+import worksRoutes from "./src/routes/works.routes";
+import { connectDB, getDB } from "./src/database";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -16,47 +20,25 @@ async function startServer() {
 
   app.use(express.json());
 
-  // Database initialization with fallback
-  let db: any;
-  try {
-    db = new Database("gesso_forteleve.db");
-    console.log("✅ Banco de dados conectado.");
-    
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS materials (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, category TEXT, unit TEXT, quantity REAL, cost REAL, price REAL, supplier TEXT);
-      CREATE TABLE IF NOT EXISTS transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, type TEXT, description TEXT, category TEXT, value REAL);
-      CREATE TABLE IF NOT EXISTS sales (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, material_id INTEGER, quantity REAL, unit_price REAL, total_price REAL, client TEXT, payment_method TEXT);
-      CREATE TABLE IF NOT EXISTS works (id INTEGER PRIMARY KEY AUTOINCREMENT, client_name TEXT, address TEXT, service TEXT, materials_used TEXT, total_value REAL, total_cost REAL, status TEXT);
-      CREATE TABLE IF NOT EXISTS budgets (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT, client_name TEXT, client_phone TEXT, items TEXT, total_value REAL);
-      CREATE TABLE IF NOT EXISTS recurring_transactions (id INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT, description TEXT, category TEXT, value REAL, day_of_month INTEGER, last_generated_month TEXT);
-      
-      -- Add date column to works if it doesn't exist
-      PRAGMA table_info(works);
-    `);
-
-    // Check if date column exists, if not add it
-    const columns = db.prepare("PRAGMA table_info(works)").all();
-    if (!columns.some((c: any) => c.name === 'date')) {
-      db.exec("ALTER TABLE works ADD COLUMN date TEXT;");
-    }
-  } catch (e) {
-    console.error("❌ Erro no banco de dados:", e);
-    db = null;
-  }
+  // Inicializa banco centralizado
+  connectDB();
 
   // API Routes
-  app.get("/api/health", (req, res) => res.json({ status: "ok", db: !!db }));
+  app.get("/api/health", (req, res) => res.json({ status: "ok", db: true }));
+
+  // Rotas separadas
+  app.use("/api/materials", materialsRoutes);
+  app.use("/api/sales", salesRoutes);
+  app.use("/api/works", worksRoutes);
 
   const processRecurringTransactions = () => {
-    if (!db) return;
+    const db = getDB();
     try {
       const now = new Date();
       const currentMonth = now.toISOString().substring(0, 7); // YYYY-MM
       const recurring = db.prepare("SELECT * FROM recurring_transactions").all();
-
       recurring.forEach((rt: any) => {
         if (rt.last_generated_month !== currentMonth) {
-          // Check if today is >= day_of_month
           if (now.getDate() >= rt.day_of_month) {
             const dateStr = `${currentMonth}-${String(rt.day_of_month).padStart(2, '0')}`;
             db.prepare("INSERT INTO transactions (date, type, description, category, value) VALUES (?, ?, ?, ?, ?)").run(dateStr, rt.type, `[MENSAL] ${rt.description}`, rt.category, rt.value);
@@ -258,20 +240,40 @@ async function startServer() {
     }
   });
 
-  app.delete("/api/system/reset", (req, res) => {
-    if (!db) return res.status(500).json({ error: "Database not connected" });
+  app.get("/api/stats", (req, res) => {
+    const db = getDB();
+    processRecurringTransactions();
     try {
-      const tables = ['materials', 'transactions', 'sales', 'works', 'budgets', 'recurring_transactions'];
-      const transaction = db.transaction(() => {
-        tables.forEach(table => {
-          db.prepare(`DELETE FROM ${table}`).run();
-        });
+      const today = new Date().toISOString().split('T')[0];
+      const monthStart = today.substring(0, 7) + '-01';
+      const stats = {
+        dailySales: db.prepare("SELECT SUM(total_price) as total FROM sales WHERE date = ?").get(today)?.total || 0,
+        dailyInflow: db.prepare("SELECT SUM(value) as total FROM transactions WHERE date = ? AND type = 'entrada'").get(today)?.total || 0,
+        dailyOutflow: db.prepare("SELECT SUM(value) as total FROM transactions WHERE date = ? AND type = 'saida'").get(today)?.total || 0,
+        totalStockValue: db.prepare("SELECT SUM(quantity * cost) as total FROM materials").get()?.total || 0,
+        activeWorks: db.prepare("SELECT COUNT(*) as count FROM works WHERE status = 'em andamento'").get()?.count || 0,
+        totalSalesProfit: db.prepare(`
+          SELECT SUM((s.unit_price - m.cost) * s.quantity) as total 
+          FROM sales s 
+          JOIN materials m ON s.material_id = m.id
+        `).get()?.total || 0,
+        topProducts: db.prepare(`
+          SELECT m.name, SUM(s.quantity) as total_qty 
+          FROM sales s 
+          JOIN materials m ON s.material_id = m.id 
+          GROUP BY s.material_id 
+          ORDER BY total_qty DESC 
+          LIMIT 5
+        `).all()
+      };
+      const monthlyInflow = db.prepare("SELECT SUM(value) as total FROM transactions WHERE date >= ? AND type = 'entrada'").get(monthStart)?.total || 0;
+      const monthlyOutflow = db.prepare("SELECT SUM(value) as total FROM transactions WHERE date >= ? AND type = 'saida'").get(monthStart)?.total || 0;
+      res.json({ 
+        ...stats, 
+        dailyProfit: stats.dailyInflow - stats.dailyOutflow, 
+        monthlyProfit: monthlyInflow - monthlyOutflow 
       });
-      transaction();
-      res.json({ success: true });
-    } catch (e) {
-      res.status(500).json({ error: String(e) });
-    }
+    } catch (e) { res.json({ error: String(e) }); }
   });
 
   // Vite integration
@@ -298,5 +300,3 @@ async function startServer() {
     console.log(`✨ Servidor rodando em http://0.0.0.0:${PORT}`);
   });
 }
-
-startServer().catch(console.error);

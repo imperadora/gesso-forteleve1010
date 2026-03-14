@@ -1,0 +1,5 @@
+
+> react-example@0.0.0 dev
+> tsx server.ts
+
+🚀 Iniciando servidor Gesso Forteleve...
