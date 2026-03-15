@@ -14,6 +14,7 @@ export function create(data: any) {
   } catch {
     return { error: 'Materiais da obra inválidos.' };
   }
+  console.log('Processando obra com', parsedMaterials.length, 'materiais');
   const db = getDB();
   for (const item of parsedMaterials) {
     const qty = Number(item.quantity);
@@ -30,17 +31,22 @@ export function create(data: any) {
     const info = db.prepare('INSERT INTO works (client_name, address, service, materials_used, total_value, total_cost, status, date) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
       .run(client_name, address, service, JSON.stringify(parsedMaterials), total_value, total_cost || 0, status, date);
     let materialsTotalSalePrice = 0;
+    let insertedSalesCount = 0;
     if (Array.isArray(parsedMaterials)) {
       parsedMaterials.forEach((item) => {
         if (item.material_id && item.quantity) {
           db.prepare('UPDATE materials SET quantity = quantity - ? WHERE id = ?').run(item.quantity, item.material_id);
           const itemTotal = item.quantity * item.price;
           materialsTotalSalePrice += itemTotal;
-          db.prepare('INSERT INTO sales (date, material_id, quantity, unit_price, total_price, client, payment_method) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          console.log(`Inserindo venda para obra: material_id=${item.material_id}, quantity=${item.quantity}, price=${item.price}, total=${itemTotal}`);
+          const saleInfo = db.prepare('INSERT INTO sales (date, material_id, quantity, unit_price, total_price, client, payment_method) VALUES (?, ?, ?, ?, ?, ?, ?)')
             .run(date, item.material_id, item.quantity, item.price, itemTotal, `Obra: ${client_name}`, 'Obra');
+          console.log('Venda inserida com id:', saleInfo.lastInsertRowid);
+          insertedSalesCount++;
         }
       });
     }
+    console.log(`Total de vendas inseridas para obra: ${insertedSalesCount}, total valor materiais: ${materialsTotalSalePrice}`);
     if (materialsTotalSalePrice > 0) {
       db.prepare('INSERT INTO transactions (date, type, description, category, value) VALUES (?, ?, ?, ?, ?)')
         .run(date, 'entrada', `Materiais Obra: ${client_name}`, 'Venda Material', materialsTotalSalePrice);
@@ -52,7 +58,9 @@ export function create(data: any) {
     }
     return info.lastInsertRowid;
   });
-  return { id: transaction() };
+  const result = transaction();
+  console.log('Obra processada com sucesso, id:', result);
+  return { id: result };
 }
 
 export function update(id: string, data: any) {

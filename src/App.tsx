@@ -81,23 +81,34 @@ export default function App() {
   const [works, setWorks] = useState<Work[]>([]);
   const [budgets, setBudgets] = useState<Budget[]>([]);
   const [recurringTransactions, setRecurringTransactions] = useState<RecurringTransaction[]>([]);
+  const [materialProfits, setMaterialProfits] = useState<any[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [formData, setFormData] = useState<any>({});
   const [searchTerm, setSearchTerm] = useState('');
+  const [lowStockFilter, setLowStockFilter] = useState(false);
   const [materialSearch, setMaterialSearch] = useState('');
+  const [dateFilter, setDateFilter] = useState('todos');
+  const [customDateFrom, setCustomDateFrom] = useState('');
+  const [customDateTo, setCustomDateTo] = useState('');
   const [formErrors, setFormErrors] = useState<any>({});
+  const [cart, setCart] = useState([]);
+  const [saleClient, setSaleClient] = useState('');
+  const [salePaymentMethod, setSalePaymentMethod] = useState('Dinheiro');
+  const [selectedMaterial, setSelectedMaterial] = useState(null);
+  const [itemQuantity, setItemQuantity] = useState(1);
   const [deleteConfirm, setDeleteConfirm] = useState<{ resource: string, id: number, label: string } | null>(null);
 
   const fetchData = async () => {
     try {
-      const [s, m, t, sa, w, b, rt] = await Promise.all([
-        fetch('/api/stats').then(res => res.json()).catch(() => ({ dailySales: 0, dailyInflow: 0, dailyOutflow: 0, dailyProfit: 0, monthlyProfit: 0, totalStockValue: 0, activeWorks: 0, topProducts: [] })),
+      const [s, m, t, sa, w, b, rt, mp] = await Promise.all([
+        fetch('/api/stats').then(res => res.json()).catch(() => ({ dailySales: 0, dailyInflow: 0, dailyOutflow: 0, dailyProfit: 0, monthlyProfit: 0, totalStockValue: 0, activeWorks: 0, totalSalesProfit: 0, currentBalance: 0, topProducts: [] })),
         fetch('/api/materials').then(res => res.json()).catch(() => []),
         fetch('/api/transactions').then(res => res.json()).catch(() => []),
         fetch('/api/sales').then(res => res.json()).catch(() => []),
         fetch('/api/works').then(res => res.json()).catch(() => []),
         fetch('/api/budgets').then(res => res.json()).catch(() => []),
         fetch('/api/recurring_transactions').then(res => res.json()).catch(() => []),
+        fetch('/api/material-profit').then(res => res.json()).catch(() => []),
       ]);
       setStats(s);
       setMaterials(m);
@@ -106,6 +117,7 @@ export default function App() {
       setWorks(w);
       setBudgets(b);
       setRecurringTransactions(rt);
+      setMaterialProfits(mp);
     } catch (err) {
       console.error("Error fetching data:", err);
     }
@@ -160,6 +172,7 @@ export default function App() {
     { id: 'caixa', label: 'Caixa', icon: ArrowLeftRight },
     { id: 'vendas', label: 'Vendas', icon: ShoppingCart },
     { id: 'obras', label: 'Obras', icon: HardHat },
+    { id: 'mensalidades', label: 'Mensalidades', icon: Calendar },
     { id: 'orcamentos', label: 'Orçamentos', icon: FileText },
     { id: 'relatorios', label: 'Relatórios', icon: PieChart },
   ];
@@ -186,6 +199,44 @@ export default function App() {
       console.error("Erro ao processar JSON:", e);
       return [];
     }
+  };
+
+  const filterByDate = (items: any[], dateField: string = 'date') => {
+    if (dateFilter === 'todos') return items;
+    
+    const now = new Date();
+    let fromDate: Date;
+    let toDate: Date = now;
+    
+    switch (dateFilter) {
+      case 'hoje':
+        fromDate = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        break;
+      case '7dias':
+        fromDate = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+        break;
+      case '30dias':
+        fromDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+        break;
+      case 'mes':
+        fromDate = new Date(now.getFullYear(), now.getMonth(), 1);
+        break;
+      case 'personalizado':
+        if (customDateFrom && customDateTo) {
+          fromDate = new Date(customDateFrom);
+          toDate = new Date(customDateTo);
+        } else {
+          return items;
+        }
+        break;
+      default:
+        return items;
+    }
+    
+    return items.filter(item => {
+      const itemDate = new Date(item[dateField]);
+      return itemDate >= fromDate && itemDate <= toDate;
+    });
   };
 
   const generateBudgetPDF = (budget: Budget) => {
@@ -234,7 +285,7 @@ export default function App() {
     doc.save(`orcamento_${budget.client_name.replace(/\s+/g, '_')}.pdf`);
   };
 
-  const generateSalePDF = (sale: Sale) => {
+  const generateSalePDF = (sale) => {
     const doc = new jsPDF();
 
     // Cabeçalho
@@ -273,15 +324,16 @@ export default function App() {
     doc.text(`Forma de Pagamento: ${sale.payment_method}`, 20, 85);
 
     // Tabela de Itens
+    const items = sale.items || [sale];
     autoTable(doc, {
       startY: 95,
       head: [['Material', 'Quantidade', 'Preço Unitário', 'Total']],
-      body: [[
-        sale.material_name || 'Material',
-        sale.quantity,
-        formatCurrency(sale.unit_price),
-        formatCurrency(sale.total_price)
-      ]],
+      body: items.map((item) => [
+        item.name || item.material_name,
+        item.quantity,
+        formatCurrency(item.unit_price),
+        formatCurrency(item.total_price)
+      ]),
       theme: 'grid',
       headStyles: { fillColor: [248, 250, 252], textColor: [30, 41, 59], fontStyle: 'bold' },
       styles: { fontSize: 10, cellPadding: 5 },
@@ -296,7 +348,8 @@ export default function App() {
     doc.setFontSize(12);
     doc.setTextColor(16, 185, 129);
     doc.setFont("helvetica", "bold");
-    doc.text(`TOTAL DA VENDA: ${formatCurrency(sale.total_price)}`, 105, finalY + 15, { align: 'center' });
+    const total = items.reduce((acc, item) => acc + item.total_price, 0);
+    doc.text(`TOTAL DA VENDA: ${formatCurrency(total)}`, 105, finalY + 15, { align: 'center' });
 
     // Observações (opcional)
     // Campo vazio por enquanto
@@ -608,10 +661,23 @@ export default function App() {
       case 'obras': 
         endpoint = body.id ? `/api/works/${body.id}` : '/api/works'; 
         method = body.id ? 'PUT' : 'POST';
-        const materialsTotal = (body.materials_used || []).reduce((acc: number, curr: any) => acc + ((curr.price || 0) * (curr.quantity || 0)), 0);
+        const materialsUsed = body.materials_used || [];
+        console.log('Materiais da obra:', materialsUsed);
+        console.log('Número de materiais:', materialsUsed.length);
+        if (materialsUsed.length === 0) {
+          alert('Adicione pelo menos um material à obra.');
+          return;
+        }
+        const invalidMaterials = materialsUsed.filter((item: any) => !item.material_id || !item.quantity || item.quantity <= 0);
+        if (invalidMaterials.length > 0) {
+          alert('Todos os materiais devem ter um material selecionado e quantidade válida.');
+          return;
+        }
+        const materialsTotal = materialsUsed.reduce((acc: number, curr: any) => acc + ((curr.price || 0) * (curr.quantity || 0)), 0);
         body.total_cost = body.total_cost || materialsTotal;
         // Profit is Total - Cost
         body.service_value = (body.total_value || 0) - (body.total_cost || 0);
+        console.log('Enviando obra com', materialsUsed.length, 'materiais');
         break;
       case 'orcamentos': endpoint = '/api/budgets'; body.date = new Date().toISOString(); break;
       case 'caixa': endpoint = '/api/transactions'; break;
@@ -734,10 +800,10 @@ export default function App() {
             {activeTab === 'dashboard' && stats && (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
                 {/* Top Stats Row */}
-                <StatCard title="Vendas Hoje" value={formatCurrency(stats.dailySales)} icon={ShoppingCart} color="bg-blue-500" trend="+12% vs ontem" />
-                <StatCard title="Entradas" value={formatCurrency(stats.dailyInflow)} icon={TrendingUp} color="bg-emerald-500" trend="Fluxo positivo" />
-                <StatCard title="Saídas" value={formatCurrency(stats.dailyOutflow)} icon={TrendingDown} color="bg-rose-500" trend="Contas em dia" />
-                <StatCard title="Lucro do Dia" value={formatCurrency(stats.dailyProfit)} icon={DollarSign} color="bg-amber-500" trend="Meta atingida" />
+                <StatCard title="Vendas Hoje" value={formatCurrency(stats.dailySales || 0)} icon={ShoppingCart} color="bg-blue-500" trend="+12% vs ontem" />
+                <StatCard title="Entradas" value={formatCurrency(stats.dailyInflow || 0)} icon={TrendingUp} color="bg-emerald-500" trend="Fluxo positivo" />
+                <StatCard title="Saídas" value={formatCurrency(stats.dailyOutflow || 0)} icon={TrendingDown} color="bg-rose-500" trend="Contas em dia" />
+                <StatCard title="Lucro do Dia" value={formatCurrency(stats.dailyProfit || 0)} icon={DollarSign} color="bg-amber-500" trend="Meta atingida" />
 
                 {/* Main Content Area */}
                 <div className="md:col-span-2 lg:col-span-3 space-y-6">
@@ -761,9 +827,9 @@ export default function App() {
                     <div className="h-[350px]">
                       <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                         <BarChart data={[
-                          { name: 'Entradas', value: stats.dailyInflow * 20 }, 
-                          { name: 'Saídas', value: stats.dailyOutflow * 15 },
-                          { name: 'Lucro', value: stats.monthlyProfit }
+                          { name: 'Entradas', value: (stats.dailyInflow || 0) * 20 }, 
+                          { name: 'Saídas', value: (stats.dailyOutflow || 0) * 15 },
+                          { name: 'Lucro', value: stats.monthlyProfit || 0 }
                         ]}>
                           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                           <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fontSize: 10, fontWeight: 600, fill: '#94a3b8'}} />
@@ -788,7 +854,7 @@ export default function App() {
                         <Package className="w-4 h-4 text-blue-500" /> Produtos Mais Vendidos
                       </h3>
                       <div className="space-y-4">
-                        {stats.topProducts.map((p, i) => (
+                        {(stats.topProducts || []).map((p, i) => (
                           <div key={i} className="flex items-center justify-between group">
                             <div className="flex items-center gap-3">
                               <div className="w-8 h-8 rounded-lg bg-slate-50 flex items-center justify-center text-xs font-bold text-slate-400 group-hover:bg-blue-50 group-hover:text-blue-500 transition-colors">
@@ -799,6 +865,9 @@ export default function App() {
                             <span className="text-sm font-bold text-slate-800 bg-slate-50 px-2 py-1 rounded-md">{p.total_qty} un</span>
                           </div>
                         ))}
+                        {(stats.topProducts || []).length === 0 && (
+                          <p className="text-xs text-slate-400 text-center py-4 italic">Nenhum produto vendido ainda.</p>
+                        )}
                       </div>
                     </Card>
 
@@ -810,16 +879,16 @@ export default function App() {
                       <div className="space-y-6 relative z-10">
                         <div>
                           <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-1">Lucro Líquido Estimado</p>
-                          <p className="text-3xl font-black text-white">{formatCurrency(stats.monthlyProfit)}</p>
+                          <p className="text-3xl font-black text-white">{formatCurrency(stats.monthlyProfit || 0)}</p>
                         </div>
                         <div className="pt-6 border-t border-white/10 grid grid-cols-2 gap-4">
                           <div>
                             <p className="text-[10px] font-bold text-slate-500 uppercase mb-1">Obras Ativas</p>
-                            <p className="text-lg font-bold">{stats.activeWorks}</p>
+                            <p className="text-lg font-bold">{stats.activeWorks || 0}</p>
                           </div>
                           <div>
                             <p className="text-[10px] font-bold text-slate-500 uppercase mb-1">Valor Estoque</p>
-                            <p className="text-lg font-bold">{formatCurrency(stats.totalStockValue)}</p>
+                            <p className="text-lg font-bold">{formatCurrency(stats.totalStockValue || 0)}</p>
                           </div>
                         </div>
                       </div>
@@ -837,10 +906,20 @@ export default function App() {
                         { label: 'Obra', icon: HardHat, color: 'bg-emerald-50 text-emerald-600', tab: 'obras' },
                         { label: 'Gasto', icon: TrendingDown, color: 'bg-rose-50 text-rose-600', tab: 'caixa' },
                         { label: 'Orç.', icon: FileText, color: 'bg-amber-50 text-amber-600', tab: 'orcamentos' },
+                        { label: 'Backup', icon: Download, color: 'bg-purple-50 text-purple-600', action: 'backup' },
                       ].map((action, i) => (
                         <button 
                           key={i}
-                          onClick={() => handleTabChange(action.tab)}
+                          onClick={() => {
+                            if (action.tab) {
+                              handleTabChange(action.tab);
+                            } else if (action.action === 'backup') {
+                              fetch('/api/backup', { method: 'POST' })
+                                .then(res => res.json())
+                                .then(data => alert(data.message))
+                                .catch(err => alert('Erro ao fazer backup'));
+                            }
+                          }}
                           className="flex flex-col items-center justify-center p-4 rounded-2xl hover:bg-slate-50 transition-all border border-transparent hover:border-slate-100 group"
                         >
                           <div className={cn("w-10 h-10 rounded-xl flex items-center justify-center mb-2 group-hover:scale-110 transition-transform", action.color)}>
@@ -898,8 +977,9 @@ export default function App() {
                   </Card>
                   <Card className="p-5 bg-blue-50 border-blue-100 flex items-center justify-between">
                     <div>
-                      <p className="text-xs font-bold text-blue-600 uppercase mb-1">Itens em Estoque</p>
-                      <h4 className="text-2xl font-bold text-blue-700">{materials.reduce((acc, m) => acc + m.quantity, 0)} un</h4>
+                      <p className="text-xs font-bold text-blue-600 uppercase mb-1">Valor Total Investido</p>
+                      <h4 className="text-2xl font-bold text-blue-700">{formatCurrency(materials.reduce((acc, m) => acc + (m.cost * m.quantity), 0))}</h4>
+                      <p className="text-[10px] text-blue-500 mt-1">Custo × Quantidade</p>
                     </div>
                     <Package className="w-8 h-8 text-blue-200" />
                   </Card>
@@ -918,6 +998,18 @@ export default function App() {
                       />
                     </div>
                     <div className="flex items-center gap-2">
+                      <button 
+                        onClick={() => setLowStockFilter(!lowStockFilter)}
+                        className={cn(
+                          "px-4 py-2 rounded-lg text-sm font-bold flex items-center gap-2 transition-colors",
+                          lowStockFilter 
+                            ? "bg-amber-500 text-white" 
+                            : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                        )}
+                      >
+                        <Package className="w-4 h-4" /> 
+                        {lowStockFilter ? 'Mostrar Todos' : 'Estoque Baixo'}
+                      </button>
                       <button 
                         onClick={() => { setFormData({}); setIsModalOpen(true); }}
                         className="px-4 py-2 bg-emerald-500 text-white rounded-lg text-sm font-bold flex items-center gap-2"
@@ -942,6 +1034,7 @@ export default function App() {
                       <tbody className="divide-y divide-slate-100">
                         {materials
                           .filter(m => m.name.toLowerCase().includes(searchTerm.toLowerCase()))
+                          .filter(m => !lowStockFilter || m.quantity <= 10)
                           .map((m) => (
                           <tr key={m.id} className="hover:bg-slate-50 transition-colors">
                             <td className="px-6 py-4">
@@ -951,7 +1044,8 @@ export default function App() {
                             <td className="px-6 py-4">
                               <span className={cn(
                                 "px-2 py-1 rounded-full text-xs font-bold",
-                                m.quantity < 10 ? "bg-rose-100 text-rose-600" : "bg-emerald-100 text-emerald-600"
+                                m.quantity <= 5 ? "bg-rose-100 text-rose-600" : 
+                                m.quantity <= 10 ? "bg-amber-100 text-amber-600" : "bg-emerald-100 text-emerald-600"
                               )}>
                                 {m.quantity} {m.unit}
                               </span>
@@ -1026,10 +1120,11 @@ export default function App() {
                     </h4>
                   </Card>
                   <Card className="p-4 bg-blue-50 border-blue-100">
-                    <p className="text-xs font-bold text-blue-600 uppercase mb-1">Saldo Atual</p>
+                    <p className="text-xs font-bold text-blue-600 uppercase mb-1">Saldo Atual (Líquido)</p>
                     <h4 className="text-xl font-bold text-blue-700">
-                      {formatCurrency(transactions.reduce((acc, curr) => acc + (curr.type === 'entrada' ? curr.value : -curr.value), 0))}
+                      {formatCurrency(stats?.currentBalance || 0)}
                     </h4>
+                    <p className="text-[10px] text-blue-500 mt-1">Descontado custo do estoque</p>
                   </Card>
                 </div>
 
@@ -1037,12 +1132,25 @@ export default function App() {
                   <Card className="lg:col-span-2 p-0">
                     <div className="p-6 border-b border-slate-100 flex justify-between items-center">
                       <h3 className="font-bold text-slate-800">Movimentações Recentes</h3>
-                      <button 
-                        onClick={() => { setFormData({ type: 'saida', date: new Date().toISOString().split('T')[0] }); setIsModalOpen(true); }}
-                        className="px-4 py-2 bg-slate-900 text-white rounded-lg text-sm font-bold"
-                      >
-                        Nova Movimentação
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <select 
+                          value={dateFilter}
+                          onChange={(e) => setDateFilter(e.target.value)}
+                          className="px-3 py-1 border border-slate-200 rounded-lg text-sm"
+                        >
+                          <option value="todos">Todos</option>
+                          <option value="hoje">Hoje</option>
+                          <option value="7dias">7 Dias</option>
+                          <option value="30dias">30 Dias</option>
+                          <option value="mes">Este Mês</option>
+                        </select>
+                        <button 
+                          onClick={() => { setFormData({ type: 'saida', date: new Date().toISOString().split('T')[0] }); setIsModalOpen(true); }}
+                          className="px-4 py-2 bg-slate-900 text-white rounded-lg text-sm font-bold"
+                        >
+                          Nova Movimentação
+                        </button>
+                      </div>
                     </div>
                     <div className="overflow-x-auto">
                       <table className="w-full text-left">
@@ -1057,7 +1165,7 @@ export default function App() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {transactions.map((t) => (
+                          {filterByDate(transactions).map((t) => (
                             <tr key={t.id} className="hover:bg-slate-50 transition-colors">
                               <td className="px-6 py-4 text-slate-600 text-sm">{format(new Date(t.date), 'dd/MM/yyyy')}</td>
                               <td className="px-6 py-4">
@@ -1141,7 +1249,23 @@ export default function App() {
             )}
 
             {activeTab === 'obras' && (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+                  <Card className="p-4 bg-blue-50 border-blue-100">
+                    <p className="text-xs font-bold text-blue-600 uppercase mb-1">Obras Ativas</p>
+                    <h4 className="text-xl font-bold text-blue-700">{works.filter(w => w.status === 'em andamento').length}</h4>
+                  </Card>
+                  <Card className="p-4 bg-emerald-50 border-emerald-100">
+                    <p className="text-xs font-bold text-emerald-600 uppercase mb-1">Obras Concluídas</p>
+                    <h4 className="text-xl font-bold text-emerald-700">{works.filter(w => w.status === 'finalizada').length}</h4>
+                  </Card>
+                  <Card className="p-4 bg-amber-50 border-amber-100">
+                    <p className="text-xs font-bold text-amber-600 uppercase mb-1">Total de Obras</p>
+                    <h4 className="text-xl font-bold text-amber-700">{works.length}</h4>
+                  </Card>
+                </div>
+                
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                 {works.map((w) => (
                   <Card key={w.id} className="p-6 flex flex-col group hover:shadow-md transition-all">
                     <div className="flex justify-between items-start mb-4">
@@ -1227,6 +1351,130 @@ export default function App() {
                   <span className="font-bold">Nova Obra</span>
                 </button>
               </div>
+            </>
+            )}
+
+            {activeTab === 'mensalidades' && (
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <Card className="p-4 bg-emerald-50 border-emerald-100">
+                    <p className="text-xs font-bold text-emerald-600 uppercase mb-1">Total Entradas Recorrentes</p>
+                    <h4 className="text-xl font-bold text-emerald-700">
+                      {formatCurrency(recurringTransactions.filter(rt => rt.type === 'entrada').reduce((acc, curr) => acc + curr.value, 0))}
+                    </h4>
+                  </Card>
+                  <Card className="p-4 bg-rose-50 border-rose-100">
+                    <p className="text-xs font-bold text-rose-600 uppercase mb-1">Total Despesas Fixas</p>
+                    <h4 className="text-xl font-bold text-rose-700">
+                      {formatCurrency(recurringTransactions.filter(rt => rt.type === 'saida').reduce((acc, curr) => acc + curr.value, 0))}
+                    </h4>
+                  </Card>
+                  <Card className="p-4 bg-blue-50 border-blue-100">
+                    <p className="text-xs font-bold text-blue-600 uppercase mb-1">Saldo Mensal Líquido</p>
+                    <h4 className="text-xl font-bold text-blue-700">
+                      {formatCurrency(recurringTransactions.reduce((acc, curr) => acc + (curr.type === 'entrada' ? curr.value : -curr.value), 0))}
+                    </h4>
+                  </Card>
+                </div>
+
+                <Card className="p-0">
+                  <div className="p-6 border-b border-slate-100 flex justify-between items-center">
+                    <h3 className="font-bold text-slate-800">Despesas Recorrentes</h3>
+                    <button 
+                      onClick={() => { setFormData({ type: 'saida', day_of_month: new Date().getDate() }); setIsModalOpen(true); }}
+                      className="px-4 py-2 bg-emerald-500 text-white rounded-lg text-sm font-bold flex items-center gap-2"
+                    >
+                      <Plus className="w-4 h-4" /> Nova Despesa Fixa
+                    </button>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left">
+                      <thead>
+                        <tr className="bg-slate-50 text-slate-500 text-xs font-bold uppercase tracking-wider">
+                          <th className="px-6 py-4">Descrição</th>
+                          <th className="px-6 py-4">Tipo</th>
+                          <th className="px-6 py-4">Categoria</th>
+                          <th className="px-6 py-4">Dia do Vencimento</th>
+                          <th className="px-6 py-4">Valor</th>
+                          <th className="px-6 py-4">Próximo Vencimento</th>
+                          <th className="px-6 py-4">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {recurringTransactions.map((rt) => {
+                          const today = new Date();
+                          const currentMonth = today.getMonth();
+                          const currentYear = today.getFullYear();
+                          const nextDueDate = new Date(currentYear, currentMonth, rt.day_of_month);
+                          if (nextDueDate < today) {
+                            nextDueDate.setMonth(currentMonth + 1);
+                          }
+                          const isOverdue = nextDueDate < today;
+                          
+                          return (
+                            <tr key={rt.id} className="hover:bg-slate-50 transition-colors">
+                              <td className="px-6 py-4 font-medium text-slate-800">{rt.description}</td>
+                              <td className="px-6 py-4">
+                                <span className={cn(
+                                  "px-2 py-1 rounded-full text-[10px] font-bold uppercase",
+                                  rt.type === 'entrada' ? "bg-emerald-100 text-emerald-600" : "bg-rose-100 text-rose-600"
+                                )}>
+                                  {rt.type}
+                                </span>
+                              </td>
+                              <td className="px-6 py-4 text-slate-600 text-sm">{rt.category}</td>
+                              <td className="px-6 py-4 text-slate-600 text-sm">Dia {rt.day_of_month}</td>
+                              <td className={cn(
+                                "px-6 py-4 font-bold",
+                                rt.type === 'entrada' ? "text-emerald-600" : "text-rose-600"
+                              )}>
+                                {formatCurrency(rt.value)}
+                              </td>
+                              <td className="px-6 py-4">
+                                <span className={cn(
+                                  "text-sm font-medium",
+                                  isOverdue ? "text-rose-600" : "text-slate-600"
+                                )}>
+                                  {format(nextDueDate, 'dd/MM/yyyy')}
+                                  {isOverdue && <span className="text-rose-500 ml-1">(Vencido)</span>}
+                                </span>
+                              </td>
+                              <td className="px-6 py-4">
+                                <div className="flex items-center gap-2">
+                                  <button 
+                                    onClick={() => {
+                                      setFormData(rt);
+                                      setIsModalOpen(true);
+                                    }}
+                                    className="text-blue-500 hover:text-blue-700 transition-colors"
+                                    title="Editar"
+                                  >
+                                    <Edit3 className="w-4 h-4" />
+                                  </button>
+                                  <button 
+                                    onClick={() => handleDeleteRecurring(rt)}
+                                    className="text-rose-400 hover:text-rose-600 transition-colors"
+                                    title="Excluir"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                    {recurringTransactions.length === 0 && (
+                      <div className="p-12 text-center">
+                        <Calendar className="w-12 h-12 text-slate-300 mx-auto mb-4" />
+                        <p className="text-slate-500 mb-2">Nenhuma despesa recorrente configurada</p>
+                        <p className="text-sm text-slate-400">Configure suas mensalidades, aluguéis e outras despesas fixas para automatizar o controle financeiro.</p>
+                      </div>
+                    )}
+                  </div>
+                </Card>
+              </div>
             )}
 
             {activeTab === 'orcamentos' && (
@@ -1279,114 +1527,292 @@ export default function App() {
 
             {activeTab === 'vendas' && (
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
+                {/* Total do Dia */}
+                <div className="lg:col-span-3 mb-4">
+                  <Card className="p-4 bg-blue-50 border-blue-100">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-xs font-bold text-blue-600 uppercase">Total de Vendas Hoje</p>
+                        <h3 className="text-2xl font-bold text-blue-700">
+                          {formatCurrency(sales.filter(s => s.date.startsWith(new Date().toISOString().split('T')[0])).reduce((acc, s) => acc + s.total_price, 0))}
+                        </h3>
+                      </div>
+                      <ShoppingCart className="w-8 h-8 text-blue-200" />
+                    </div>
+                  </Card>
+                </div>
+                
                 <Card className="lg:col-span-2 p-6">
                   <h3 className="text-lg font-bold text-slate-800 mb-6">Nova Venda</h3>
-                  <form className="space-y-4" onSubmit={handleAddRecord}>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  
+                  {/* Cliente e Forma de Pagamento */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-500 uppercase">Cliente (Opcional)</label>
+                      <input 
+                        type="text" 
+                        value={saleClient}
+                        className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20" 
+                        placeholder="Nome do cliente"
+                        onChange={(e) => setSaleClient(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-500 uppercase">Forma de Pagamento</label>
+                      <select 
+                        className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20"
+                        value={salePaymentMethod}
+                        onChange={(e) => setSalePaymentMethod(e.target.value)}
+                      >
+                        <option>Dinheiro</option>
+                        <option>PIX</option>
+                        <option>Cartão de Crédito</option>
+                        <option>Cartão de Débito</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Adicionar Item */}
+                  <div className="border-t border-slate-100 pt-6">
+                    <h4 className="text-md font-bold text-slate-700 mb-4">Adicionar Item</h4>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
                       <div className="space-y-1">
-                        <label className="text-xs font-bold text-slate-500 uppercase">Material</label>
-                        <div className="relative">
-                          <input 
-                            type="text"
-                            placeholder="Pesquisar material..."
-                            className="w-full p-2 mb-2 bg-slate-100 border border-slate-200 rounded-lg text-sm"
-                            onChange={(e) => setMaterialSearch(e.target.value)}
-                            value={materialSearch}
-                          />
-                          <select 
-                            required
-                            value={formData.material_id || ''}
-                            className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20"
-                            onChange={(e) => {
-                              const id = parseInt(e.target.value);
-                              const mat = materials.find(m => m.id === id);
-                              setFormData({ 
-                                ...formData, 
-                                material_id: id, 
-                                material_name: mat?.name || '',
-                                unit_price: mat?.price || 0,
-                                total_price: (formData.quantity || 0) * (mat?.price || 0)
-                              });
-                            }}
-                          >
-                            <option value="">Selecione um material</option>
-                            {materials
-                              .filter(m => m.name.toLowerCase().includes(materialSearch.toLowerCase()))
-                              .map(m => (
-                                <option key={m.id} value={m.id}>
-                                  {m.name} - {formatCurrency(m.price)} (Estoque: {m.quantity})
-                                </option>
-                              ))
-                            }
-                          </select>
-                          {formErrors.material_id && <p className="text-[10px] text-rose-500 font-bold mt-1">{formErrors.material_id}</p>}
-                        </div>
+                        <label className="text-xs font-bold text-slate-500 uppercase">Pesquisar Material</label>
+                        <input 
+                          type="text"
+                          placeholder="Digite para pesquisar..."
+                          className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20"
+                          value={materialSearch}
+                          onChange={(e) => setMaterialSearch(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-bold text-slate-500 uppercase">Selecionar Material</label>
+                        <select 
+                          value={selectedMaterial?.id || ''}
+                          className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20"
+                          onChange={(e) => {
+                            const id = parseInt(e.target.value);
+                            const mat = materials.find(m => m.id === id);
+                            setSelectedMaterial(mat);
+                          }}
+                        >
+                          <option value="">Selecione um material</option>
+                          {materials
+                            .filter(m => m.name.toLowerCase().includes(materialSearch.toLowerCase()))
+                            .map(m => (
+                              <option key={m.id} value={m.id}>
+                                {m.name} - {formatCurrency(m.price)} (Estoque: {m.quantity})
+                              </option>
+                            ))
+                          }
+                        </select>
                       </div>
                       <div className="space-y-1">
                         <label className="text-xs font-bold text-slate-500 uppercase">Quantidade</label>
                         <input 
                           type="number" 
                           step="0.01"
-                          required
-                          value={formData.quantity || ''}
-                          className={cn(
-                            "w-full p-2 bg-slate-50 border rounded-lg focus:ring-2 focus:ring-emerald-500/20",
-                            formErrors.quantity ? "border-rose-500" : "border-slate-200"
-                          )}
-                          placeholder="0.00"
-                          onChange={(e) => {
-                            const qty = parseFloat(e.target.value) || 0;
-                            setFormData({ 
-                              ...formData, 
-                              quantity: qty, 
-                              total_price: qty * (formData.unit_price || 0) 
-                            });
-                          }}
-                        />
-                        {formErrors.quantity && <p className="text-[10px] text-rose-500 font-bold mt-1">{formErrors.quantity}</p>}
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div className="space-y-1">
-                        <label className="text-xs font-bold text-slate-500 uppercase">Cliente (Opcional)</label>
-                        <input 
-                          type="text" 
-                          value={formData.client || ''}
-                          className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20" 
-                          placeholder="Nome do cliente"
-                          onChange={(e) => setFormData({ ...formData, client: e.target.value })}
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <label className="text-xs font-bold text-slate-500 uppercase">Forma de Pagamento</label>
-                        <select 
+                          min="0.01"
+                          value={itemQuantity}
                           className="w-full p-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500/20"
-                          value={formData.payment_method || 'Dinheiro'}
-                          onChange={(e) => setFormData({ ...formData, payment_method: e.target.value })}
-                        >
-                          <option>Dinheiro</option>
-                          <option>PIX</option>
-                          <option>Cartão de Crédito</option>
-                          <option>Cartão de Débito</option>
-                        </select>
+                          onChange={(e) => setItemQuantity(parseFloat(e.target.value) || 1)}
+                        />
                       </div>
                     </div>
-                    <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
-                      <div>
-                        <p className="text-xs text-slate-500">Total da Venda</p>
-                        <p className="text-2xl font-bold text-emerald-600">{formatCurrency(formData.total_price || 0)}</p>
+                    <button 
+                      onClick={() => {
+                        if (!selectedMaterial) return;
+                        const qty = itemQuantity;
+                        if (qty <= 0 || qty > selectedMaterial.quantity) return;
+                        const newItem = {
+                          material_id: selectedMaterial.id,
+                          name: selectedMaterial.name,
+                          quantity: qty,
+                          unit_price: selectedMaterial.price,
+                          total_price: qty * selectedMaterial.price
+                        };
+                        setCart([...cart, newItem]);
+                        setSelectedMaterial(null);
+                        setItemQuantity(1);
+                        setMaterialSearch('');
+                      }}
+                      className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors"
+                      disabled={!selectedMaterial || itemQuantity <= 0 || itemQuantity > (selectedMaterial?.quantity || 0)}
+                    >
+                      Adicionar Item
+                    </button>
+                  </div>
+
+                  {/* Tabela de Itens */}
+                  {cart.length > 0 && (
+                    <div className="border-t border-slate-100 pt-6">
+                      <h4 className="text-md font-bold text-slate-700 mb-4">Itens da Venda</h4>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left border border-slate-200 rounded-lg">
+                          <thead className="bg-slate-50">
+                            <tr>
+                              <th className="px-4 py-2 text-xs font-bold text-slate-500 uppercase">Material</th>
+                              <th className="px-4 py-2 text-xs font-bold text-slate-500 uppercase">Quantidade</th>
+                              <th className="px-4 py-2 text-xs font-bold text-slate-500 uppercase">Preço Unitário</th>
+                              <th className="px-4 py-2 text-xs font-bold text-slate-500 uppercase">Subtotal</th>
+                              <th className="px-4 py-2 text-xs font-bold text-slate-500 uppercase">Remover</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {cart.map((item, index) => (
+                              <tr key={index} className="border-t border-slate-200">
+                                <td className="px-4 py-2">{item.name}</td>
+                                <td className="px-4 py-2">{item.quantity}</td>
+                                <td className="px-4 py-2">{formatCurrency(item.unit_price)}</td>
+                                <td className="px-4 py-2">{formatCurrency(item.total_price)}</td>
+                                <td className="px-4 py-2">
+                                  <button 
+                                    onClick={() => setCart(cart.filter((_, i) => i !== index))}
+                                    className="text-rose-500 hover:text-rose-700"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </div>
-                      <button type="submit" className="px-8 py-3 bg-emerald-500 text-white rounded-xl font-bold hover:bg-emerald-600 transition-all shadow-lg shadow-emerald-500/20">
-                        Finalizar Venda
-                      </button>
+                      <div className="mt-4 text-right">
+                        <p className="text-lg font-bold text-slate-800">Total: {formatCurrency(cart.reduce((acc, item) => acc + item.total_price, 0))}</p>
+                      </div>
                     </div>
-                  </form>
+                  )}
+
+                  {/* Botões */}
+                  <div className="border-t border-slate-100 pt-6 flex justify-between">
+                    <button 
+                      onClick={() => {
+                        if (cart.length === 0) return;
+                        generateSalePDF({
+                          id: Date.now(),
+                          date: new Date().toISOString(),
+                          client: saleClient,
+                          payment_method: salePaymentMethod,
+                          items: cart
+                        });
+                      }}
+                      className="px-4 py-2 bg-blue-500 text-white rounded-lg hover:bg-blue-600 transition-colors"
+                      disabled={cart.length === 0}
+                    >
+                      Gerar PDF
+                    </button>
+                    <button 
+                      type="button"
+                      onClick={async () => {
+                        console.log("Finalizar venda clicado");
+                        if (cart.length === 0) {
+                          console.log("Carrinho vazio, abortando");
+                          return;
+                        }
+                        try {
+                          const total = cart.reduce((acc, item) => acc + item.total_price, 0);
+                          console.log("Itens no carrinho:", cart);
+                          console.log("Número de itens:", cart.length);
+                          console.log("Total calculado:", total);
+                          const itemsPayload = cart.map(item => ({
+                            material_id: item.material_id,
+                            quantity: Number(item.quantity),
+                            unit_price: Number(item.unit_price)
+                          }));
+                          console.log("Items mapeados para payload:", itemsPayload);
+                          const payload = {
+                            date: new Date().toISOString(),
+                            client: saleClient || null,
+                            payment_method: salePaymentMethod,
+                            items: itemsPayload
+                          };
+                          console.log("Payload completo sendo enviado:", JSON.stringify(payload, null, 2));
+                          console.log('Finalizando venda com', itemsPayload.length, 'itens');
+                          const response = await fetch('/api/sales', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(payload)
+                          });
+                          const responseText = await response.text();
+                          console.log('Resposta da API:', response.status, responseText);
+                          if (response.ok) {
+                            console.log('Venda finalizada com sucesso');
+                            setCart([]);
+                            setSaleClient('');
+                            setSalePaymentMethod('Dinheiro');
+                            fetchData();
+                          } else {
+                            console.error('Erro ao finalizar venda:', responseText);
+                            alert('Erro ao finalizar venda: ' + responseText);
+                          }
+                        } catch (err) {
+                          console.error('Erro na requisição:', err);
+                          alert('Erro na requisição: ' + err.message);
+                        }
+                      }}
+                      className="px-4 py-2 bg-emerald-500 text-white rounded-lg hover:bg-emerald-600 transition-colors"
+                      disabled={cart.length === 0}
+                    >
+                      Finalizar Venda
+                    </button>
+                  </div>
                 </Card>
 
                 <Card className="p-6">
                   <h3 className="text-lg font-bold text-slate-800 mb-6">Vendas Recentes</h3>
+                  
+                  {/* Filtros de Data */}
+                  <div className="mb-4 flex flex-wrap gap-2">
+                    {[
+                      { key: 'todos', label: 'Todos' },
+                      { key: 'hoje', label: 'Hoje' },
+                      { key: '7dias', label: '7 Dias' },
+                      { key: '30dias', label: '30 Dias' },
+                      { key: 'mes', label: 'Este Mês' },
+                      { key: 'personalizado', label: 'Personalizado' }
+                    ].map(f => (
+                      <button 
+                        key={f.key} 
+                        onClick={() => setDateFilter(f.key)}
+                        className={cn(
+                          "px-3 py-1 rounded-lg text-xs font-bold transition-colors",
+                          dateFilter === f.key 
+                            ? "bg-emerald-500 text-white" 
+                            : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                        )}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                  
+                  {dateFilter === 'personalizado' && (
+                    <div className="mb-4 flex gap-2">
+                      <input 
+                        type="date" 
+                        value={customDateFrom}
+                        onChange={(e) => setCustomDateFrom(e.target.value)}
+                        className="px-3 py-1 border border-slate-200 rounded-lg text-sm"
+                        placeholder="De"
+                      />
+                      <input 
+                        type="date" 
+                        value={customDateTo}
+                        onChange={(e) => setCustomDateTo(e.target.value)}
+                        className="px-3 py-1 border border-slate-200 rounded-lg text-sm"
+                        placeholder="Até"
+                      />
+                    </div>
+                  )}
+                  
+                  <p className="text-xs text-slate-500 mb-4">
+                    Mostrando {filterByDate(sales).length} vendas
+                  </p>
+                  
                   <div className="space-y-4">
-                    {sales.slice(0, 8).map((s) => (
+                    {filterByDate(sales).slice(0, 8).map((s) => (
                       <div key={s.id} className="flex items-center justify-between p-3 bg-slate-50 rounded-lg group">
                         <div>
                           <p className="text-sm font-bold text-slate-800">{s.material_name}</p>
@@ -1433,12 +1859,7 @@ export default function App() {
                       <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                         <RePieChart>
                           <Pie
-                            data={[
-                              { name: 'Gesso', value: 400 },
-                              { name: 'Estrutura', value: 300 },
-                              { name: 'Placas', value: 300 },
-                              { name: 'Acessórios', value: 200 },
-                            ]}
+                            data={(stats?.topProducts || []).map(p => ({ name: p.name, value: p.total_qty }))}
                             cx="50%"
                             cy="50%"
                             innerRadius={60}
@@ -1446,8 +1867,8 @@ export default function App() {
                             paddingAngle={5}
                             dataKey="value"
                           >
-                            { [0, 1, 2, 3].map((_, index) => (
-                              <Cell key={`cell-${index}`} fill={['#3b82f6', '#10b981', '#f59e0b', '#f43f5e'][index % 4]} />
+                            { (stats?.topProducts || []).map((_, index) => (
+                              <Cell key={`cell-${index}`} fill={['#3b82f6', '#10b981', '#f59e0b', '#f43f5e', '#8b5cf6'][index % 5]} />
                             ))}
                           </Pie>
                           <Tooltip />
@@ -1474,6 +1895,39 @@ export default function App() {
                     <button className="w-full mt-6 py-3 bg-slate-100 text-slate-600 rounded-xl font-bold flex items-center justify-center gap-2 hover:bg-slate-200 transition-all">
                       <Download className="w-4 h-4" /> Exportar Relatório PDF
                     </button>
+                  </Card>
+
+                  <Card className="p-6">
+                    <h3 className="text-lg font-bold text-slate-800 mb-6">Lucro por Material</h3>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left">
+                        <thead>
+                          <tr className="bg-slate-50 text-slate-500 text-xs font-bold uppercase tracking-wider">
+                            <th className="px-4 py-3">Material</th>
+                            <th className="px-4 py-3">Qtd Vendida</th>
+                            <th className="px-4 py-3">Receita Total</th>
+                            <th className="px-4 py-3">Custo Total</th>
+                            <th className="px-4 py-3">Lucro Total</th>
+                            <th className="px-4 py-3">Margem (%)</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {materialProfits.map((p, i) => (
+                            <tr key={i} className="hover:bg-slate-50 transition-colors">
+                              <td className="px-4 py-3 font-medium text-slate-800">{p.name}</td>
+                              <td className="px-4 py-3 text-slate-600">{p.total_qty}</td>
+                              <td className="px-4 py-3 text-slate-800 font-bold">{formatCurrency(p.total_revenue)}</td>
+                              <td className="px-4 py-3 text-slate-600">{formatCurrency(p.total_cost)}</td>
+                              <td className="px-4 py-3 text-emerald-600 font-bold">{formatCurrency(p.total_profit)}</td>
+                              <td className="px-4 py-3 text-blue-600 font-bold">{p.profit_margin}%</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      {materialProfits.length === 0 && (
+                        <p className="text-xs text-slate-400 text-center py-4 italic">Nenhuma venda registrada ainda.</p>
+                      )}
+                    </div>
                   </Card>
 
                   <Card className="p-6 border-rose-100 bg-rose-50/30">
